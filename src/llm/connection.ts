@@ -8,6 +8,7 @@ import {
   bedrockRegion,
   createModel,
   DEFAULT_BASE_URLS,
+  headersFetch,
   openAICompatibleBaseUrl,
   parseBedrockKey,
   redactingFetch,
@@ -306,13 +307,14 @@ async function bedrockEntries(
 
 /** The models a provider lists, split into the likely and the hidden. Throws with the server's message when the request fails. */
 export async function listModels(
-  spec: Pick<ModelSpec, 'kind' | 'apiKey' | 'baseUrl'>,
+  spec: Pick<ModelSpec, 'kind' | 'apiKey' | 'baseUrl' | 'headers'>,
   fetchFn: typeof fetch = fetch,
 ): Promise<ModelList> {
+  const send = headersFetch(spec, fetchFn);
   const get = async (url: string, headers: Record<string, string> = {}) => {
     let response: Response;
     try {
-      response = await fetchFn(url, { headers });
+      response = await send(url, { headers });
     } catch (error) {
       throw Object.assign(new Error(`Could not reach ${new URL(url).host}`), { originRefused: isOriginRefused(error) });
     }
@@ -404,13 +406,14 @@ export interface DetectedContext {
  * model's window; any other number only lowers it.
  */
 export async function detectContext(
-  spec: Pick<ModelSpec, 'kind' | 'baseUrl' | 'modelName'>,
+  spec: Pick<ModelSpec, 'kind' | 'apiKey' | 'baseUrl' | 'headers' | 'modelName'>,
   fetchFn: typeof fetch = fetch,
 ): Promise<DetectedContext | undefined> {
+  const send = headersFetch(spec, fetchFn);
   const root = (openAICompatibleBaseUrl(spec.kind, spec.baseUrl) ?? '').replace(/\/v1$/, '');
   const json = async (url: string, init?: RequestInit) => {
     try {
-      const response = await fetchFn(url, init);
+      const response = await send(url, init);
       return response.ok ? ((await response.json()) as Record<string, unknown>) : null;
     } catch {
       return null;

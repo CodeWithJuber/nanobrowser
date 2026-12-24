@@ -32,8 +32,9 @@ export async function testModel(
   modelName: string,
   apiKey: string,
   whole: boolean,
+  headers?: Record<string, string>,
 ): Promise<ModelTest> {
-  const spec = { kind: provider.kind, modelName, apiKey, baseUrl: provider.baseUrl };
+  const spec = { kind: provider.kind, modelName, apiKey, baseUrl: provider.baseUrl, headers };
   const at = new Date().toISOString();
   const api = await readModelInfo(spec);
   const patch: ModelTest['patch'] = { fromApi: api ? { ...api, at } : undefined };

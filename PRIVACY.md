@@ -40,6 +40,7 @@ How these providers handle your data is governed by their own privacy policies. 
 - You provide your own API keys.
 - Keys are stored locally in your browser, and are sent only to their own provider.
 - Keys are never included in exports and never written to logs.
+- The values of custom headers you add to a provider are handled the same way: stored locally, sent only to that provider, never exported and never logged.
 
 ## Updating from an earlier version
 

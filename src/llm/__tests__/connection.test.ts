@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
-import { CUT_SHORT, listModels, testConnection } from '../connection';
+import { CUT_SHORT, detectContext, listModels, testConnection } from '../connection';
+import { readModelInfo } from '../model-info';
 import { NOT_CHAT } from '../catalogue';
 
 const recorded = JSON.parse(readFileSync(`${__dirname}/payloads/model-lists-2026-10-11.json`, 'utf8'));
@@ -519,6 +520,22 @@ describe('listModels', () => {
       models: ['a', 'b'],
       hidden: ['text-embedding-nomic-embed-text-v1.5'],
     });
+  });
+
+  it('sends custom headers when it lists, detects and reads a model', async () => {
+    const seen: Headers[] = [];
+    const fetch = vi.fn(async (_url: string, init: RequestInit) => {
+      seen.push(new Headers(init.headers));
+      return Response.json({ data: [], models: [] });
+    }) as unknown as typeof globalThis.fetch;
+    const spec = { modelName: 'm', baseUrl: 'http://box:8000/v1', headers: { 'X-Gate': 'g' } };
+    await listModels({ ...spec, kind: 'openai-compatible', apiKey: 'k' }, fetch);
+    expect(seen[0].get('authorization')).toBe('Bearer k');
+    await detectContext({ ...spec, kind: 'ollama' }, fetch);
+    await readModelInfo({ ...spec, kind: 'openai-compatible' }, fetch);
+    await readModelInfo({ ...spec, kind: 'lmstudio' }, fetch);
+    expect(seen.length).toBeGreaterThanOrEqual(5);
+    expect(seen.every(h => h.get('x-gate') === 'g')).toBe(true);
   });
 
   it('throws with originRefused on 403', async () => {
