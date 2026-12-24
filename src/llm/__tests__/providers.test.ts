@@ -3,6 +3,7 @@ import {
   bedrockProblem,
   bedrockRegion,
   createModel,
+  headerProblem,
   openAICompatibleBaseUrl,
   parseBedrockKey,
   redactingFetch,
@@ -125,6 +126,41 @@ describe('providers', () => {
       apiKey: 'x',
     });
     expect(r.url).toBe('http://10.0.0.2:8000/v1/chat/completions');
+  });
+
+  it.each(['openai-compatible', 'ollama', 'lmstudio'] as const)('%s: custom headers go with the key', async kind => {
+    const headers = { 'X-Team': 'a', 'CF-Access-Client-Secret': 's' };
+    const r = await capture({ kind, modelName: 'm', baseUrl: 'http://10.0.0.2:8000/v1', apiKey: 'k', headers });
+    expect(r.headers.get('x-team')).toBe('a');
+    expect(r.headers.get('cf-access-client-secret')).toBe('s');
+    expect(r.headers.get('authorization')).toBe('Bearer k');
+    expect(r.headers.get('content-type')).toBe('application/json');
+  });
+
+  it("a custom Authorization replaces the key's, whatever its case", async () => {
+    const r = await capture({
+      kind: 'openai-compatible',
+      modelName: 'm',
+      baseUrl: 'http://10.0.0.2:8000/v1',
+      apiKey: 'k',
+      headers: { authorization: 'Basic abc' },
+    });
+    expect(r.headers.get('authorization')).toBe('Basic abc');
+  });
+
+  it('sends no placeholder key beside custom headers when there is no key', async () => {
+    const spec: ModelSpec = { kind: 'openai-compatible', modelName: 'm', baseUrl: 'http://10.0.0.2:8000/v1' };
+    const r = await capture({ ...spec, headers: { 'api-key': 'azure' } });
+    expect(r.headers.get('api-key')).toBe('azure');
+    expect(r.headers.has('authorization')).toBe(false);
+  });
+
+  it('refuses a header HTTP does not allow', () => {
+    expect(headerProblem('X-Team', 'a b')).toBeUndefined();
+    expect(headerProblem('X Team', 'a')).toBe('invalid');
+    expect(headerProblem('X-Team:', 'a')).toBe('invalid');
+    expect(headerProblem('X-Team', 'a\r\nX-Other: b')).toBe('invalid');
+    expect(headerProblem('X-Team', '值')).toBe('invalid');
   });
 
   it('Bedrock API key: bearer auth on the regional runtime', async () => {

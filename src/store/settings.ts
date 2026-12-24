@@ -121,6 +121,16 @@ export const providersStorage = createStorage<ProviderConfig[]>('nb.providers', 
 /** API keys by provider id. Never exported, never logged, never sent anywhere but to their provider. */
 export const keysStorage = createStorage<Record<string, string>>('nb.keys', {}, { liveUpdate: true });
 
+/**
+ * Request headers of the user's own, by provider id, for a server behind a gateway or proxy. A value can be a secret,
+ * so they are kept as the keys are: never exported, never logged, never sent anywhere but to their provider.
+ */
+export const headersStorage = createStorage<Record<string, Record<string, string>>>(
+  'nb.headers',
+  {},
+  { liveUpdate: true },
+);
+
 export const LOCAL_KINDS: ReadonlySet<ProviderKind> = new Set(['ollama', 'lmstudio']);
 
 /**

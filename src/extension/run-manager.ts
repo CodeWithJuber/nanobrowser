@@ -740,6 +740,7 @@ export class RunManager {
         'nb.settings',
         'nb.providers',
         'nb.keys',
+        'nb.headers',
         'nb.siteRules',
         UPGRADE_KEY,
         WHATS_NEW_KEY,

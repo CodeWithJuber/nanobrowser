@@ -16,6 +16,8 @@ export interface ModelSpec {
   modelName: string;
   apiKey?: string;
   baseUrl?: string;
+  /** Headers of the user's own, sent with every request to the provider. */
+  headers?: Record<string, string>;
   maxOutputTokens?: number;
   /** For a local server: at most this many requests at once to it. */
   maxConcurrent?: number;
@@ -152,9 +154,41 @@ export function openAICompatibleBaseUrl(kind: ProviderKind, baseUrl?: string): s
   return url;
 }
 
+/**
+ * A fetch that adds the user's own headers to each request. One replaces a header of the same name, whatever its case,
+ * so an `Authorization` typed by the user is sent in place of the key's. Without a key, the placeholder key the SDK
+ * insists on is left out: a gateway that authenticates by another header may refuse it. No headers: `base` as it is.
+ */
+export function headersFetch<F extends typeof fetch | undefined>(
+  spec: Pick<ModelSpec, 'apiKey' | 'headers'>,
+  base: F,
+): F | typeof fetch {
+  const own = Object.entries(spec.headers ?? {});
+  if (!own.length) return base;
+  return (input, init) => {
+    const headers = new Headers(init?.headers);
+    if (!spec.apiKey) headers.delete('authorization');
+    for (const [name, value] of own) headers.set(name, value);
+    return (base ?? globalThis.fetch)(input, { ...init, headers });
+  };
+}
+
+/**
+ * Why a header cannot be sent, or undefined when it can: `invalid` when HTTP does not allow the name or the value,
+ * `forbidden` when the browser keeps the name to itself (Cookie, Host), which fetch would drop without a word.
+ */
+export function headerProblem(name: string, value: string): 'invalid' | 'forbidden' | undefined {
+  try {
+    const { headers } = new Request('http://localhost', { headers: { [name]: value } });
+    return headers.has(name) ? undefined : 'forbidden';
+  } catch {
+    return 'invalid';
+  }
+}
+
 export function createModel(spec: ModelSpec, options: CreateModelOptions = {}): ChatModel {
   const { kind, modelName, apiKey } = spec;
-  const fetch = options.fetch;
+  const fetch = headersFetch(spec, options.fetch);
   switch (kind) {
     case 'anthropic': {
       const anthropic = createAnthropic({

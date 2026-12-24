@@ -21,7 +21,7 @@ import {
   type ProviderConfig,
   type Settings,
 } from '@src/store/settings';
-import { livePair } from '../models';
+import { livePair, resolveModel } from '../models';
 import { resolveProfile } from '@src/llm';
 
 /** A chrome.storage with a local and a session area, as plain maps. */
@@ -267,5 +267,22 @@ describe('the conversation record', () => {
     const stored = await getConversation('c');
     expect(stored?.title).toBe('u');
     expect(stored).not.toHaveProperty('model');
+  });
+});
+
+describe('the model a run calls', () => {
+  it("gets its provider's key and custom headers", async () => {
+    const fetch = vi.fn(async (_url: string, _init?: RequestInit) => Response.json({ models: [] }));
+    fakeChrome({
+      'nb.providers': PROVIDERS,
+      'nb.keys': { l: 'k' },
+      'nb.headers': { l: { 'X-Gate': 'g' }, o: { 'X-Other': 'o' } },
+    });
+    vi.stubGlobal('fetch', fetch);
+    const { chat } = await resolveModel({ model: { providerId: 'l', model: 'tested' }, reasoning: 'low' });
+    expect(chat.spec).toMatchObject({ apiKey: 'k', headers: { 'X-Gate': 'g' } });
+    // Asking the server for its window sends them too.
+    expect(fetch).toHaveBeenCalled();
+    for (const [, init] of fetch.mock.calls) expect(new Headers(init?.headers).get('x-gate')).toBe('g');
   });
 });

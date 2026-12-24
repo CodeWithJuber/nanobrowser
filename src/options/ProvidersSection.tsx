@@ -3,7 +3,7 @@
 // src/llm from this page; settings are written through chrome.storage, with no worker command.
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { KeyboardEvent, ReactNode } from 'react';
-import { listModels, MAX_CONTEXT_WINDOW, MIN_CONTEXT_WINDOW } from '@src/llm';
+import { headerProblem, listModels, MAX_CONTEXT_WINDOW, MIN_CONTEXT_WINDOW } from '@src/llm';
 import type { ConnectionResult, ModelList, ProviderKind } from '@src/llm';
 import type { ReasoningEffort } from '@src/llm/catalogue';
 import {
@@ -11,6 +11,7 @@ import {
   capabilityOf,
   DEFAULT_SETTINGS,
   findModel,
+  headersStorage,
   keysStorage,
   LOCAL_KINDS,
   providersStorage,
@@ -54,6 +55,7 @@ export const KINDS: KindInfo[] = [
 
 const EMPTY_PROVIDERS: ProviderConfig[] = [];
 const EMPTY_KEYS: Record<string, string> = {};
+const EMPTY_HEADERS: Record<string, Record<string, string>> = {};
 
 /**
  * Presets: cloud endpoints that speak chat completions, added as OpenAI-compatible providers but listed and named as
@@ -410,6 +412,7 @@ function Line({ label, children }: { label: string; children: ReactNode }) {
  */
 function ProviderItem({ provider }: { provider: ProviderConfig }) {
   const keys = useStorage(keysStorage, EMPTY_KEYS);
+  const headers = useStorage(headersStorage, EMPTY_HEADERS)[provider.id];
   const info = kindInfo(provider.kind);
   const local = LOCAL_KINDS.has(provider.kind) || provider.kind === 'openai-compatible';
   const [newModel, setNewModel] = useState('');
@@ -427,13 +430,19 @@ function ProviderItem({ provider }: { provider: ProviderConfig }) {
   const keyUrl = keyUrlOf(provider);
   const name = provider.name.trim();
 
-  /** Lists the models with `apiKey`, the key just saved when called on saving it. */
-  const fetchModels = async (apiKey = key) => {
+  /** Lists the models with the key and headers stored now, which may have been saved just before. */
+  const fetchModels = async () => {
     const asked = ++listAsked.current;
     setListError(null);
     setListing(true);
     try {
-      const list = await listModels({ kind: provider.kind, apiKey, baseUrl: provider.baseUrl });
+      const [storedKeys, storedHeaders] = await Promise.all([keysStorage.get(), headersStorage.get()]);
+      const list = await listModels({
+        kind: provider.kind,
+        apiKey: storedKeys[provider.id] ?? '',
+        baseUrl: provider.baseUrl,
+        headers: storedHeaders[provider.id],
+      });
       if (asked !== listAsked.current) return;
       setListed(list);
       setShowAll(!list.models.length);
@@ -455,7 +464,7 @@ function ProviderItem({ provider }: { provider: ProviderConfig }) {
   };
 
   /**
-   * Tests models one at a time: `whole` for Test models; `add` for a model added, a key saved or a base URL
+   * Tests models one at a time: `whole` for Test models; `add` for a model added, a key or header saved or a base URL
    * changed, which runs the whole test on a cloud endpoint and reads only the API on a local one. A kind that needs a
    * key waits for it. A queued test reads the provider and its key when its turn comes, and is skipped if the address
    * changed since it was queued, so a key never goes to an address it was not tested with.
@@ -472,12 +481,14 @@ function ProviderItem({ provider }: { provider: ProviderConfig }) {
     queue.current = queue.current.then(async () => {
       const fresh = (await providersStorage.get()).find(p => p.id === provider.id);
       const usedKey = (await keysStorage.get())[provider.id] ?? '';
+      const usedHeaders = (await headersStorage.get())[provider.id];
       if (
         fresh?.models.some(m => m.name === modelName) &&
         (fresh.baseUrl ?? '') === queuedAt &&
         !(needsKey(fresh) && !usedKey)
       ) {
-        const test = await testModel(fresh, modelName, usedKey, mode === 'whole' || wholeTestOnAdd(fresh));
+        const whole = mode === 'whole' || wholeTestOnAdd(fresh);
+        const test = await testModel(fresh, modelName, usedKey, whole, usedHeaders);
         const r = test.result;
         if (r) setResults(prev => ({ ...prev, [modelName]: r }));
         await saveTest(fresh.id, fresh.baseUrl, modelName, test);
@@ -496,6 +507,23 @@ function ProviderItem({ provider }: { provider: ProviderConfig }) {
       provider.models.map(m => m.name),
       'whole',
     );
+  };
+
+  /** A key or header was saved: the models are listed and tested with it, so one the provider refuses shows at once. */
+  const accessSaved = () => {
+    // An OpenAI-compatible endpoint lists only once it has an address.
+    if (provider.kind !== 'openai-compatible' || provider.baseUrl) void fetchModels();
+    runTests(
+      provider.models.map(m => m.name),
+      'add',
+    );
+  };
+
+  /** A key or header was removed: a list still running with it is dropped, and its refusal goes with it. */
+  const accessRemoved = () => {
+    listAsked.current++;
+    setListing(false);
+    setListError(null);
   };
 
   // The base URL as it was when its field was entered, to test again on leaving it changed.
@@ -526,6 +554,7 @@ function ProviderItem({ provider }: { provider: ProviderConfig }) {
           onClick={() => {
             void providersStorage.set(list => list.filter(p => p.id !== provider.id));
             void keysStorage.set(({ [provider.id]: _removed, ...rest }) => rest);
+            void headersStorage.set(({ [provider.id]: _removed, ...rest }) => rest);
           }}>
           <TrashIcon size={16} />
         </button>
@@ -544,23 +573,9 @@ function ProviderItem({ provider }: { provider: ProviderConfig }) {
             <KeyField
               label={keyLabel}
               saved={key}
-              onSave={value =>
-                void keysStorage
-                  .set(k => ({ ...k, [provider.id]: value }))
-                  .then(() => {
-                    // An OpenAI-compatible endpoint lists only once it has an address.
-                    if (provider.kind !== 'openai-compatible' || provider.baseUrl) void fetchModels(value);
-                    runTests(
-                      provider.models.map(m => m.name),
-                      'add',
-                    );
-                  })
-              }
+              onSave={value => void keysStorage.set(k => ({ ...k, [provider.id]: value })).then(accessSaved)}
               onClear={() => {
-                // A list still running for the old key is dropped, and its refusal goes with it.
-                listAsked.current++;
-                setListing(false);
-                setListError(null);
+                accessRemoved();
                 void keysStorage.set(({ [provider.id]: _cleared, ...rest }) => rest);
               }}
             />
@@ -590,6 +605,22 @@ function ProviderItem({ provider }: { provider: ProviderConfig }) {
                   );
                 }
                 urlAtFocus.current = null;
+              }}
+            />
+          </Line>
+        ) : null}
+        {local ? (
+          <Line label={t('models.headers')}>
+            <HeadersField
+              saved={headers ?? {}}
+              onAdd={(name, value) =>
+                void headersStorage
+                  .set(all => ({ ...all, [provider.id]: withHeader(all[provider.id], name, value) }))
+                  .then(accessSaved)
+              }
+              onRemove={name => {
+                accessRemoved();
+                void headersStorage.set(all => ({ ...all, [provider.id]: withHeader(all[provider.id], name) }));
               }}
             />
           </Line>
@@ -807,22 +838,127 @@ function KeyField({
   );
 }
 
+/** A provider's headers without the one of this name, whatever its case, or with a new value in its place. */
+function withHeader(headers: Record<string, string> = {}, name: string, value?: string): Record<string, string> {
+  const others = Object.entries(headers).filter(([n]) => n.toLowerCase() !== name.toLowerCase());
+  return Object.fromEntries(value === undefined ? others : [...others, [name, value]]);
+}
+
+/**
+ * The user's own request headers, for a server behind a gateway or proxy. The saved ones are chips with a remove icon
+ * on hover, as the models are; a value may be a secret, so it is hidden as a key is: shown only by the eye while it is
+ * typed, and never once saved. A header the browser would not send is refused, with the reason.
+ */
+function HeadersField({
+  saved,
+  onAdd,
+  onRemove,
+}: {
+  saved: Record<string, string>;
+  onAdd: (name: string, value: string) => void;
+  onRemove: (name: string) => void;
+}) {
+  const [name, setName] = useState('');
+  const [value, setValue] = useState('');
+  const [problem, setProblem] = useState<'invalid' | 'forbidden' | undefined>();
+  const typed = !!name.trim() && !!value.trim();
+  const add = () => {
+    if (!typed) return;
+    const found = headerProblem(name.trim(), value.trim());
+    setProblem(found);
+    if (found) return;
+    onAdd(name.trim(), value.trim());
+    setName('');
+    setValue('');
+  };
+  const addOnEnter = (e: KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'Enter') add();
+  };
+  const names = Object.keys(saved);
+  return (
+    <>
+      {names.length ? (
+        <ul className="flex flex-wrap gap-2" aria-label={t('models.headers')}>
+          {names.map(n => (
+            <li
+              key={n}
+              className="group flex min-w-0 items-center gap-1.5 rounded-lg border border-nb-border bg-nb-surface py-1 pl-2.5 pr-1">
+              <span className="min-w-0 break-all font-mono">{n}</span>
+              <span className="text-nb-muted" aria-hidden>
+                {'•'.repeat(8)}
+              </span>
+              <button
+                type="button"
+                aria-label={t('models.removeModel', { name: n })}
+                title={t('models.removeModel', { name: n })}
+                className="rounded p-0.5 text-nb-muted opacity-0 hover:bg-nb-bg hover:text-nb-fg focus-visible:opacity-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-nb-accent group-hover:opacity-100"
+                onClick={() => onRemove(n)}>
+                <CloseIcon size={14} />
+              </button>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      <div className="flex flex-wrap items-center gap-2">
+        <Input
+          aria-label={t('models.headerName')}
+          className="w-48"
+          autoComplete="off"
+          spellCheck={false}
+          value={name}
+          placeholder="X-Api-Key"
+          onChange={e => {
+            setName(e.target.value);
+            setProblem(undefined);
+          }}
+          onKeyDown={addOnEnter}
+        />
+        <KeyInput
+          label={t('models.headerValue')}
+          placeholder={t('models.headerValue')}
+          toggle={{ show: t('models.showValue'), hide: t('models.hideValue') }}
+          className="w-48"
+          value={value}
+          onChange={next => {
+            setValue(next);
+            setProblem(undefined);
+          }}
+          onKeyDown={addOnEnter}
+        />
+        <Button onClick={add}>{t('models.addHeader')}</Button>
+      </div>
+      {problem ? (
+        <p role="alert" className="text-nb-muted">
+          {t(problem === 'forbidden' ? 'models.headerForbidden' : 'models.headerInvalid')}
+        </p>
+      ) : typed ? (
+        <p className="text-nb-muted">{t('models.addHeaderHint')}</p>
+      ) : null}
+    </>
+  );
+}
+
 /** A key being typed: hidden, with an eye inside the field's right end that shows it in plain text and hides it again. */
 export function KeyInput({
   label,
+  placeholder,
+  toggle = { show: t('models.showKey'), hide: t('models.hideKey') },
   className = '',
   value,
   onChange,
   onKeyDown,
 }: {
   label: string;
+  placeholder?: string;
+  /** What the eye is called, for a value other than a key. */
+  toggle?: { show: string; hide: string };
   className?: string;
   value: string;
   onChange: (value: string) => void;
   onKeyDown?: (e: KeyboardEvent<HTMLInputElement>) => void;
 }) {
   const [shown, setShown] = useState(false);
-  const toggle = shown ? t('models.hideKey') : t('models.showKey');
+  const eyeLabel = shown ? toggle.hide : toggle.show;
   return (
     <div className={`relative min-w-0 ${className}`}>
       <Input
@@ -832,13 +968,14 @@ export function KeyInput({
         autoComplete="off"
         spellCheck={false}
         value={value}
+        placeholder={placeholder}
         onChange={e => onChange(e.target.value)}
         onKeyDown={onKeyDown}
       />
       <button
         type="button"
-        aria-label={toggle}
-        title={toggle}
+        aria-label={eyeLabel}
+        title={eyeLabel}
         className={`absolute right-1 top-1/2 -translate-y-1/2 ${ICON_BUTTON}`}
         onClick={() => setShown(s => !s)}>
         {shown ? <EyeOffIcon size={16} /> : <EyeIcon size={16} />}

@@ -81,6 +81,7 @@ You can also set a site to **Allow** (go ahead in both modes), **Ask** (ask in b
 - **Choose the model and the reasoning effort** in the panel, per conversation. Settings holds the defaults.
 - **Vision models** can also take screenshots of the page and read the images you attach.
 - **Local models** work best for simple, clear tasks. We currently recommend **Qwen3.8 27B**. Give them a context window of 16k tokens or more. Ollama needs `OLLAMA_ORIGINS` to allow the extension, and LM Studio needs CORS on; the provider card shows how when a request is refused.
+- **Custom headers** can be added to the OpenAI-compatible, Ollama and LM Studio providers, for a server behind a gateway or proxy. They are sent with every request to that server.
 - **Voice input** uses OpenAI's or Gemini's voice model with your key from that provider.
 
 ## 💡 Try these

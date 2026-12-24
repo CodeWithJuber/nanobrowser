@@ -5,6 +5,7 @@ import {
   capabilityOf,
   findModel,
   getLive,
+  headersStorage,
   keysStorage,
   learnFacts,
   learnt,
@@ -44,13 +45,14 @@ export async function resolveModel(pair: LivePair | null): Promise<ResolvedModel
   if (found.model.noToolCalling) {
     throw new ModelUnavailable(`${ref.model} did not pass the tool-calling test and cannot run the agent.`);
   }
-  const keys = await keysStorage.get();
+  const [keys, allHeaders] = await Promise.all([keysStorage.get(), headersStorage.get()]);
+  const headers = allHeaders[found.provider.id];
   // Ollama and LM Studio are asked again at the start of each run: the window a server loads can change. A server that
   // answers and has not loaded the model clears the loaded mark, so an old loaded number never raises the window; a slow
   // or silent server keeps what was found before.
   let { detectedContext, detectedLoaded } = found.model;
   if (found.provider.kind === 'ollama' || found.provider.kind === 'lmstudio') {
-    const spec = { kind: found.provider.kind, modelName: found.model.name, baseUrl: found.provider.baseUrl };
+    const spec = { kind: found.provider.kind, modelName: found.model.name, baseUrl: found.provider.baseUrl, headers };
     const fresh = await Promise.race([
       detectContext(spec),
       new Promise<undefined>(resolve => setTimeout(() => resolve(undefined), 2_000)),
@@ -85,6 +87,7 @@ export async function resolveModel(pair: LivePair | null): Promise<ResolvedModel
     modelName: found.model.name,
     apiKey: keys[found.provider.id],
     baseUrl: found.provider.baseUrl,
+    headers,
     maxOutputTokens: profile.maxOutput,
     // Ollama and LM Studio take one request at a time by default; more wait in the extension, not on the server.
     ...(LOCAL_KINDS.has(found.provider.kind) ? { maxConcurrent: 1 } : {}),
