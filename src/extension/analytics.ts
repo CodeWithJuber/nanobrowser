@@ -1,6 +1,6 @@
-// Analytics in the worker: the start-up step that applies the old version's choice, the daily counts and the triggers
-// that send. It is the only code that writes the analytics keys. Nothing is sent before the
-// start-up step has finished, and nothing at all from a build with no destination.
+// Analytics in the worker, all of it off until the user turns it on: the start-up step that turns off what an earlier
+// release had on by default, the daily counts and the triggers that send. It is the only code that writes the analytics
+// keys. Nothing is sent before the start-up step has finished, and nothing at all from a build with no destination.
 import { findRow, isCloudEndpoint } from '@src/llm/catalogue';
 import type { ReasoningEffort } from '@src/llm/catalogue';
 import {
@@ -24,7 +24,6 @@ import type {
   RunRecord,
   SentEvent,
   Settings,
-  UpgradeRecord,
 } from '@src/store';
 import { resolveLanguage } from '@src/ui/i18n';
 import type { PanelCommand, PanelEventBody } from '@src/ui/protocol';
@@ -79,9 +78,9 @@ export function restartAnalytics(): void {
 }
 
 /**
- * Runs once per worker start, after the move from the old Nanobrowser: when the analytics state does not exist yet, it
- * is made, and an old version's "Help improve Nanobrowser" choice sets both switches. A failed move leaves the state
- * missing, so the step runs again later. True once the step has finished.
+ * Runs once per worker start, after the move from the old Nanobrowser. The first time, both switches go off and what
+ * was counted and not yet sent is deleted: earlier releases had them on by default, so a stored "on" is no one's
+ * choice. A failed move leaves the step undone, so it runs again later. True once the step has finished.
  */
 export function analyticsReady(): Promise<boolean> {
   ready ??= startUp().then(
@@ -99,13 +98,16 @@ async function startUp(): Promise<void> {
   await upgradeFromOldVersion();
   await serial(async () => {
     const stored = await local.get([ANALYTICS_KEY, UPGRADE_KEY]);
-    if (stored[ANALYTICS_KEY]) return;
-    const record = stored[UPGRADE_KEY] as UpgradeRecord | undefined;
-    if (typeof record?.analytics === 'boolean') {
-      const on = record.analytics;
-      await settingsStorage.set(s => ({ ...s, analyticsPing: on, analyticsStats: on }));
-    }
-    const state: AnalyticsState = { installWeek: record ? 'v0.2' : 'unknown' };
+    const before = stored[ANALYTICS_KEY] as AnalyticsState | undefined;
+    if (before?.optIn) return;
+    const { analyticsPing, analyticsStats } = await settings();
+    if (analyticsPing || analyticsStats)
+      await settingsStorage.set(s => ({ ...s, analyticsPing: false, analyticsStats: false }));
+    await local.remove([ANALYTICS_COUNTS_KEY, ANALYTICS_QUEUE_KEY]);
+    const state: AnalyticsState = {
+      ...(before ?? { installWeek: stored[UPGRADE_KEY] ? 'v0.2' : 'unknown' }),
+      optIn: true,
+    };
     await local.set({ [ANALYTICS_KEY]: state });
   });
 }
@@ -114,7 +116,7 @@ async function startUp(): Promise<void> {
 export async function recordInstall(now = new Date()): Promise<void> {
   if (!(await analyticsReady())) return;
   await serial(async () => {
-    const state: AnalyticsState = { installWeek: isoWeek(now), newInstall: true };
+    const state: AnalyticsState = { installWeek: isoWeek(now), newInstall: true, optIn: true };
     await local.set({ [ANALYTICS_KEY]: state });
   });
 }
@@ -131,7 +133,7 @@ export async function deleteKeepingChoices(remove: () => Promise<void>): Promise
     await local.remove(ANALYTICS_KEYS);
     // Written whole: the settings store's cache may still hold what was just deleted.
     await local.set({ 'nb.settings': { ...DEFAULT_SETTINGS, analyticsPing, analyticsStats } });
-    const state: AnalyticsState = { installWeek: 'unknown' };
+    const state: AnalyticsState = { installWeek: 'unknown', optIn: true };
     await local.set({ [ANALYTICS_KEY]: state });
   });
 }

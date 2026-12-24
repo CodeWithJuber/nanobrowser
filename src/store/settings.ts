@@ -32,9 +32,9 @@ export interface Settings {
   /** What to do with the tabs the agent opened when a conversation ends. */
   agentTabsOnEnd: 'ask' | 'close' | 'keep';
   onboarded: boolean;
-  /** The anonymous daily ping that counts active users. */
+  /** The anonymous daily ping that counts active users; off until the user turns it on. */
   analyticsPing: boolean;
-  /** The daily usage counts. */
+  /** The daily usage counts, and the form asking why when the extension is removed; off as the ping is. */
   analyticsStats: boolean;
   /** A glowing border on the pages a working run acts on. */
   pageBorder: boolean;
@@ -54,8 +54,8 @@ export const DEFAULT_SETTINGS: Settings = {
   autoNoticeShown: false,
   agentTabsOnEnd: 'ask',
   onboarded: false,
-  analyticsPing: true,
-  analyticsStats: true,
+  analyticsPing: false,
+  analyticsStats: false,
   pageBorder: true,
 };
 

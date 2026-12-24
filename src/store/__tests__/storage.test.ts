@@ -38,6 +38,10 @@ describe('createStorage', () => {
     expect(mergeSettings({ turnCap: 7 }).turnCap).toBe(7);
     expect(mergeSettings({ turnCap: 7 }).defaultMode).toBe('ask');
   });
+
+  it('has all telemetry off by default', () => {
+    expect(mergeSettings(undefined)).toMatchObject({ analyticsPing: false, analyticsStats: false });
+  });
 });
 
 describe('decideWrite: the mode and the site rule', () => {
