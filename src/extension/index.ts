@@ -6,7 +6,7 @@ import { RunManager } from './run-manager';
 import { listenForSelections } from './selection';
 import { upgradeFromOldVersion } from './upgrade';
 import { analyticsReady, listenForSwitches, recordInstall } from './analytics';
-import { setUninstallPage } from './uninstall';
+import { keepUninstallPage } from './uninstall';
 import { openWhatsNew } from '@src/store/whats-new';
 import { WHATS_NEW, releaseOf } from '@src/ui/whats-new';
 import { DATA_REQUEST } from '@src/ui/protocol';
@@ -48,7 +48,7 @@ chrome.alarms?.onAlarm.addListener(() => undefined);
 void runManager.restore().catch(error => console.error('[runs] restore failed', error));
 // An update from the old Nanobrowser: its data is moved on the first start that finds it, whenever that comes.
 void upgradeFromOldVersion().catch(error => console.error('[upgrade] move failed', error));
-// Analytics waits for that move, then applies the old version's choice once; nothing is sent before.
+// Analytics waits for that move, then turns off once what an earlier release had on by default; nothing is sent before.
 void analyticsReady();
 listenForSwitches();
-setUninstallPage();
+keepUninstallPage();

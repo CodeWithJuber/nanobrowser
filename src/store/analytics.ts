@@ -18,6 +18,11 @@ export interface AnalyticsState {
   lastPing?: string;
   /** The UTC day a task last started. */
   ranTaskOn?: string;
+  /**
+   * The state was made, or gone through once, since both switches are off by default: a switch that is on is the user's
+   * choice. Without it, an "on" may only be the default of an earlier release.
+   */
+  optIn?: true;
 }
 
 /** One event as it goes to the capture endpoint, without the project key. */

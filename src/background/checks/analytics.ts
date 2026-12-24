@@ -1,11 +1,13 @@
 // Analytics in a real worker, against the fixture server's fake PostHog endpoint (an autorun build sends only there):
-// the ping once a day, nothing while a switch is off, turning usage counts off clears them, a failed send tried again
-// and dropped after three, a real install's week, Delete everything keeping the switches, an old version's "off"
-// applied and a switch turned off before the first panel open. What the check changes is put back at the end.
+// nothing sent, counted or queued on a new install until the user turns a switch on, then the ping once a day, nothing
+// while a switch is off, turning usage counts off clears them, a failed send tried again and dropped after three, a
+// real install's week, Delete everything keeping the switches, an earlier release's "on" turned off once with what it
+// had counted, and the user's own "on" kept at the next start. What the check changes is put back at the end.
 import {
   ANALYTICS_COUNTS_KEY,
   ANALYTICS_KEY,
   ANALYTICS_KEYS,
+  ANALYTICS_QUEUE_KEY,
   DEFAULT_SETTINGS,
   UPGRADE_KEY,
   settingsStorage,
@@ -46,8 +48,19 @@ defineCheck({
       await analyticsReady();
       await reset();
 
-      // A real install: this week, and the first ping says it is new. A second trigger the same day sends nothing.
+      // A real install with nothing turned on: nothing is sent, counted or queued.
       await recordInstall();
+      await count('runs.started');
+      await sendDue('panel');
+      await sendDue('run');
+      const stored = await chrome.storage.local.get([ANALYTICS_COUNTS_KEY, ANALYTICS_QUEUE_KEY]);
+      const offByDefault =
+        (await received()).length === 0 &&
+        !Object.keys(stored[ANALYTICS_COUNTS_KEY] ?? {}).length &&
+        !((stored[ANALYTICS_QUEUE_KEY] ?? []) as unknown[]).length;
+
+      // Turned on: this week, and the first ping says it is new. A second trigger the same day sends nothing.
+      await setSwitches(true, true);
       await sendDue('panel');
       await sendDue('run');
       const first = await received();
@@ -59,9 +72,9 @@ defineCheck({
         ping.properties.$geoip_disable === true &&
         ping.api_key === 'autorun';
 
-      // Usage counts: on by default, so today's run is counted; yesterday's counts go out as one day.
+      // Usage counts: today's run is counted; yesterday's counts go out as one day.
       await count('runs.started');
-      const countedByDefault =
+      const countedWhenOn =
         (
           (await chrome.storage.local.get(ANALYTICS_COUNTS_KEY))[ANALYTICS_COUNTS_KEY] as
             Record<string, Record<string, number>> | undefined
@@ -106,33 +119,43 @@ defineCheck({
       const keptSwitches = kept.analyticsPing === false && kept.analyticsStats === true;
       const unknownWeek = afterDelete?.installWeek === 'unknown' && !afterDelete.newInstall;
 
-      // An update from v0.2 with its switch off: both off, nothing sent.
-      await chrome.storage.local.remove([...ANALYTICS_KEYS, 'nb.settings']);
+      // An update from a release that had both on by default: both go off, what it counted is deleted, nothing is sent,
+      // and its install week stays.
+      await setSwitches(true, true);
       await chrome.storage.local.set({
-        [UPGRADE_KEY]: { at: '', favorites: 0, blockedSites: 0, skippedSites: 0, allowList: 0, analytics: false },
+        [ANALYTICS_KEY]: { installWeek: '2026-W41', lastPing: yesterday() },
+        [ANALYTICS_COUNTS_KEY]: { [yesterday()]: { 'runs.started': 2 } },
       });
       restartAnalytics();
-      await analyticsReady();
-      const v02 = (await settingsStorage.get()) as Settings;
       await reset();
       await sendDue('panel');
+      const updated = (await settingsStorage.get()) as Settings;
+      const updateOff = !updated.analyticsPing && !updated.analyticsStats && (await received()).length === 0;
+      const weekKept = (await state())?.installWeek === '2026-W41';
+
+      // An update from v0.2, which has no analytics state yet.
+      await chrome.storage.local.remove([...ANALYTICS_KEYS, 'nb.settings']);
+      await chrome.storage.local.set({
+        [UPGRADE_KEY]: { at: '', favorites: 0, blockedSites: 0, skippedSites: 0, allowList: 0 },
+      });
+      restartAnalytics();
+      await sendDue('panel');
+      const v02 = (await settingsStorage.get()) as Settings;
       const v02Off = !v02.analyticsPing && !v02.analyticsStats && (await received()).length === 0;
       const v02Week = (await state())?.installWeek === 'v0.2';
 
-      // A switch the user turned off before the first panel open stays off at the next worker start.
-      await setSwitches(false, false);
-      await chrome.storage.local.set({
-        [UPGRADE_KEY]: { ...((await chrome.storage.local.get(UPGRADE_KEY))[UPGRADE_KEY] as object), analytics: true },
-      });
+      // A switch the user turned on stays on at the next worker start.
+      await setSwitches(true, false);
       restartAnalytics();
       await analyticsReady();
-      const stayedOff = !((await settingsStorage.get()) as Settings).analyticsPing;
+      const stayedOn = ((await settingsStorage.get()) as Settings).analyticsPing;
 
       const result = {
         pingOnce,
         installWeek,
         personless,
-        countedByDefault,
+        offByDefault,
+        countedWhenOn,
         usageSent,
         countedToday,
         cleared,
@@ -141,9 +164,11 @@ defineCheck({
         dropped,
         keptSwitches,
         unknownWeek,
+        updateOff,
+        weekKept,
         v02Off,
         v02Week,
-        stayedOff,
+        stayedOn,
       };
       if (Object.values(result).includes(false)) throw new Error(JSON.stringify(result));
       // What `navigator.userAgentData` gave the worker, for the record.
